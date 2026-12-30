@@ -1,0 +1,13 @@
+name: comp34111-env
+channels:
+  - defaults
+  - pytorch
+  - conda-forge
+dependencies:
+  - python=3.9
+  - pip
+  - numpy
+  - pip:
+    - torch>=2.0.0
+    - torchvision
+    - tqdm

@@ -1,0 +1,71 @@
+{
+ "args": {
+  "size": 11,
+  "workers": 16,
+  "sims": 200,
+  "eval_sims": 300,
+  "channels": 64,
+  "blocks": 4,
+  "games_per_worker": 2,
+  "vs_opp_ratio": 0.35,
+  "eval_every": 5,
+  "eval_games": 1,
+  "target": 0.9,
+  "budget_minutes": 100.0,
+  "max_iters": 100000,
+  "lr": 0.0003,
+  "epochs": 4,
+  "batch_size": 256,
+  "entropy_coef": 0.01,
+  "mcts_coef": 1.0,
+  "c_puct": 1.5,
+  "temp_threshold": 16,
+  "seed": 1234,
+  "verbose_worker": true,
+  "out": "models/ppo",
+  "init": null,
+  "eval_alphabeta": false
+ },
+ "history": [
+  {
+   "iter": 1,
+   "games": 32,
+   "steps": 2350,
+   "elapsed_min": 1.92,
+   "iter_sec": 115.1,
+   "train_sec": 2.7,
+   "policy": -0.0589,
+   "value": 0.0503,
+   "entropy": 4.102,
+   "mcts": 4.1131,
+   "clip_frac": 0.1543,
+   "approx_kl": 0.0003,
+   "eval": {
+    "random": 0.812,
+    "bridge": 0.875,
+    "dijkstra": 0.0
+   },
+   "eval_games": {
+    "random": 16,
+    "bridge": 16,
+    "dijkstra": 16
+   },
+   "score": 0.0,
+   "new_best": true
+  },
+  {
+   "iter": 2,
+   "games": 32,
+   "steps": 2615,
+   "elapsed_min": 5.73,
+   "iter_sec": 123.6,
+   "train_sec": 3.0,
+   "policy": -0.0359,
+   "value": 8.1574,
+   "entropy": 3.9743,
+   "mcts": 3.979,
+   "clip_frac": 0.0548,
+   "approx_kl": 0.0003
+  }
+ ]
+}

@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PPO + MCTS 训练 Hex 智能体 · 原理动画</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1e2639; --line:#2c3652;
+    --txt:#e6ecf7; --dim:#8d9bb5; --acc:#4ea8ff; --acc2:#ffb454;
+    --red:#ff6b6b; --blue:#5ad1ff; --green:#5ddba0; --purple:#b98cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);
+         display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  header h1{margin:0;font-size:18px;letter-spacing:.5px}
+  header .sub{color:var(--dim);font-size:12px}
+  .wrap{display:grid;grid-template-columns:minmax(360px,1fr) minmax(380px,1fr);
+        gap:14px;padding:14px 20px 90px}
+  @media (max-width:980px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);
+        border-radius:10px;padding:12px 14px}
+  .card h2{margin:0 0 8px;font-size:13px;color:var(--acc);
+           font-weight:600;letter-spacing:.5px}
+  svg{display:block;width:100%;height:auto}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--dim);
+          margin-top:8px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;
+            margin-right:4px;vertical-align:-1px}
+  .controls{position:fixed;left:0;right:0;bottom:0;background:var(--panel2);
+            border-top:1px solid var(--line);padding:8px 18px;
+            display:flex;align-items:center;gap:10px;flex-wrap:wrap;z-index:5}
+  button{background:#26314a;color:var(--txt);border:1px solid var(--line);
+         border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px}
+  button:hover{background:#31405f}
+  button.primary{background:var(--acc);color:#08121f;border-color:var(--acc);
+                 font-weight:600}
+  .stepbox{flex:1;min-width:220px;font-size:12.5px;line-height:1.5;
+           color:var(--txt)}
+  .stepbox b{color:var(--acc2)}
+  .tag{font-size:11px;color:var(--dim)}
+  input[type=range]{width:110px}
+  .kv{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--dim)}
+  .mono{font-family:ui-monospace,Consolas,monospace}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th,td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right}
+  th{color:var(--dim);font-weight:600}
+  td:first-child,th:first-child{text-align:left}
+</style>
+</head>
+<body>
+<header>
+  <h1>PPO + MCTS：Group114514 的 Hex 智能体是怎么变强的</h1>
+  <span class="sub">点“播放”开始 · 左侧棋盘与搜索树 · 右侧 PPO 更新</span>
+</header>
+
+<div class="wrap">
+  <!-- ============ 左：棋盘 + MCTS 树 ============ -->
+  <div class="card">
+    <h2>① 局面与 MCTS 搜索（5×5 示例棋盘）</h2>
+    <svg id="boardsvg" viewBox="0 0 360 300">
+      <defs>
+        <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3"
+                orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#4ea8ff"/></marker>
+      </defs>
+      <g id="hexes"></g>
+      <g id="boardoverlay"></g>
+    </svg>
+    <div class="legend">
+      <span><i style="background:#ff6b6b"></i>红方（上下连通）</span>
+      <span><i style="background:#5ad1ff"></i>蓝方（左右连通）</span>
+      <span>格子深浅 = MCTS 访问次数 N</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>② 搜索树：选择 / 扩展 / 评估 / 回传</h2>
+    <svg id="treesvg" viewBox="0 0 380 300"></svg>
+    <div class="legend">
+      <span><i style="background:#4ea8ff"></i>本轮路径</span>
+      <span><i style="background:#ffb454"></i>新扩展节点</span>
+      <span><i style="background:#5ddba0"></i>回传更新</span>
+      <span class="mono">PUCT = Q + c·P·√N<sub>parent</sub>/(1+N)</span>
+    </div>
+  </div>
+
+  <!-- ============ 右：PPO ============ -->
+  <div class="card">
+    <h2>③ 一局结束后：GAE 优势 → PPO 裁剪更新</h2>
+    <svg id="pposvg" viewBox="0 0 380 300"></svg>
+    <div class="legend">
+      <span><i style="background:#b98cff"></i>π<sub>θ</sub>(a|s)</span>
+      <span><i style="background:#ffb454"></i>MCTS 访问分布（改进目标）</span>
+      <span class="mono">L = min(r·A, clip(r,1±ε)·A)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>④ 本步数值</h2>
+    <table id="numtable">
+      <tr><th>节点</th><th>P(先验)</th><th>N(访问)</th><th>Q(均价值)</th><th>PUCT</th></tr>
+    </table>
+    <div id="extratext" class="kv" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="btnPlay" class="primary">▶ 播放</button>
+  <button id="btnPrev">◀ 上一步</button>
+  <button id="btnNext">下一步 ▶</button>
+  <button id="btnReset">↺ 重置</button>
+  <span class="tag">速度</span>
+  <input id="speed" type="range" min="1" max="10" value="5">
+  <span id="stepLabel" class="stepbox"></span>
+  <span class="tag" id="counter"></span>
+</div>
+
+<script>
+// ------------------------------------------------------------------ 数据
+// 5x5 棋盘：'0' 空, 'R' 红, 'B' 蓝
+const SIZE = 5;
+let board = [
+  ['0','R','0','0','B'],
+  ['0','R','B','0','0'],
+  ['0','0','R','0','0'],
+  ['B','0','0','R','0'],
+  ['0','0','B','0','0'],
+];
+// 用于演示的 MCTS 统计量（root 的若干候选）
+const rootKids = [
+  {m:[1,0], P:0.30, N:41, Q:+0.42},
+  {m:[2,1], P:0.22, N:28, Q:-0.15},
+  {m:[3,2], P:0.18, N:19, Q:+0.66},
+  {m:[0,2], P:0.14, N:11, Q:-0.30},
+  {m:[4,1], P:0.09, N:6,  Q:+0.10},
+  {m:[2,3], P:0.07, N:3,  Q:-0.55},
+];
+const pathMoves = [[1,0],[2,1],[3,2]];      // 本轮 selection 走的路径
+const leafValue = +0.71;                     // 网络评估的叶子价值
+const cPuct = 1.5;
+
+const STEPS = [
+ {t:"初始局面：轮到红方。网络给每个合法点一个先验概率 P，MCTS 从根节点开始模拟。",
+  focus:"none"},
+ {t:"① 选择 Selection：从根出发，每次挑 PUCT 最大的子节点往下走。<b>PUCT = Q + c·P·√N_parent/(1+N)</b>——Q 是利用项（已知好坏），后半项是探索项（访问少的点更诱人）。",
+  focus:"select1"},
+ {t:"继续下探：第二层仍按 PUCT 选择，路径上的棋子交替落子（红→蓝→红）。",focus:"select2"},
+ {t:"到达叶子节点（还从未被展开过的局面）。",focus:"leaf"},
+ {t:"② 扩展 Expansion：用网络输出的 P 为所有合法走法建立子节点。",focus:"expand"},
+ {t:"③ 评估 Evaluation：网络同时给出局面价值 <b>V = +0.71</b>（当前行棋方的胜率，tanh 输出，范围 -1~+1）。",focus:"eval"},
+ {t:"④ 回传 Backpropagation：沿路径反向更新 N 与 W，<b>每上一层价值取负</b>（对手视角），Q = W/N。",focus:"backprop"},
+ {t:"重复上百次后，根节点的访问次数 N 收敛成一个比先验 P 更好的策略——这就是“搜索带来的改进”。",focus:"visits"},
+ {t:"落子：按访问分布采样（训练时前若干手带温度，实战直接取 N 最大）。",focus:"play"},
+ {t:"一局结束。终局奖励 +1/-1 经 GAE 折算成每个决策点的优势 Â（红/蓝视角交替，bootstrap 要变号）。",focus:"gae"},
+ {t:"PPO 更新：r = π_θ(a|s)/π_old(a|s)，目标 L = min(r·Â, clip(r,1±ε)Â)，把更新步长夹住，避免策略崩塌。",focus:"clip"},
+ {t:"再叠加两项：<b>交叉熵蒸馏</b>把 MCTS 的访问分布塞回网络（搜索的成果固化进参数），<b>熵正则</b>保持探索。更新后 → 下一轮自博弈。",focus:"distill"},
+];
+
+// ------------------------------------------------------------------ 画棋盘
+function hexPoints(cx,cy,r){
+  let pts=[];
+  for(let i=0;i<6;i++){
+    const a=Math.PI/180*(60*i-30);
+    pts.push((cx+r*Math.cos(a)).toFixed(2)+","+(cy+r*Math.sin(a)).toFixed(2));
+  }
+  return pts.join(" ");
+}
+function boardPos(r,c){
+  const rad=24, x0=40, y0=40;
+  return [x0 + c*rad*1.74 + r*rad*0.87, y0 + r*rad*1.5];
+}
+function drawBoard(){
+  const g=document.getElementById("hexes"); g.innerHTML="";
+  const ov=document.getElementById("boardoverlay"); ov.innerHTML="";
+  for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+    const [x,y]=boardPos(r,c);
+    const p=document.createElementNS("http://www.w3.org/2000/svg","polygon");
+    p.setAttribute("points",hexPoints(x,y,21));
+    p.setAttribute("fill","#263148");
+    p.setAttribute("stroke","#3a4a6a");
+    p.setAttribute("stroke-width","1.5");
+    p.setAttribute("id",`hex-${r}-${c}`);
+    g.appendChild(p);
+    if(board[r][c]!=="0"){
+      const ci=document.createElementNS("http://www.w3.org/2000/svg","circle");
+      ci.setAttribute("cx",x); ci.setAttribute("cy",y); ci.setAttribute("r",13);
+      ci.setAttribute("fill", board[r][c]==="R"?"#ff6b6b":"#5ad1ff");
+      ci.setAttribute("stroke","#0f1420"); ci.setAttribute("stroke-width","2");
+      g.appendChild(ci);
+    }
+    const tx=document.createElementNS("http://www.w3.org/2000/svg","text");
+    tx.setAttribute("x",x); tx.setAttribute("y",y+4);
+    tx.setAttribute("text-anchor","middle"); tx.setAttribute("font-size","9");
+    tx.setAttribute("fill","#8d9bb5"); tx.setAttribute("id",`txt-${r}-${c}`);
+    tx.textContent=""; g.appendChild(tx);
+  }
+  // 边界提示
+  const t1=document.createElementNS("http://www.w3.org/2000/svg","text");
+  t1.setAttribute("x",40);t1.setAttribute("y",20);t1.setAttribute("fill","#ff6b6b");
+  t1.setAttribute("font-size","10");t1.textContent="红：上↕下";
+  const t2=document.createElementNS("http://www.w3.org/2000/svg","text");
+  t2.setAttribute("x",40);t2.setAttribute("y",290);t2.setAttribute("fill","#5ad1ff");
+  t2.setAttribute("font-size","10");t2.textContent="蓝：左↔右";
+  ov.appendChild(t1);ov.appendChild(t2);
+}
+function heatCell(r,c,intensity,label){
+  const p=document.getElementById(`hex-${r}-${c}`);
+  if(p) p.setAttribute("fill",`rgba(78,168,255,${0.15+0.75*intensity})`);
+  const tx=document.getElementById(`txt-${r}-${c}`);
+  if(tx){tx.textContent=label||"";tx.setAttribute("fill","#06101f");}
+}
+function clearHeat(){
+  for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+    const p=document.getElementById(`hex-${r}-${c}`);
+    if(p)p.setAttribute("fill","#263148");
+    const tx=document.getElementById(`txt-${r}-${c}`);
+    if(tx){tx.textContent="";tx.setAttribute("fill","#8d9bb5");}
+  }
+}
+function markPath(){
+  for(let i=0;i<pathMoves.length;i++){
+    const [r,c]=pathMoves[i];
+    const [x,y]=boardPos(r,c);
+    const ci=document.createElementNS("http://www.w3.org/2000/svg","circle");
+    ci.setAttribute("cx",x);ci.setAttribute("cy",y);ci.setAttribute("r",18);
+    ci.setAttribute("fill","none");ci.setAttribute("stroke","#ffb454");
+    ci.setAttribute("stroke-width","2.5");
+    document.getElementById("boardoverlay").appendChild(ci);
+    const tx=document.createElementNS("http://www.w3.org/2000/svg","text");
+    tx.setAttribute("x",x+20);tx.setAttribute("y",y-14);
+    tx.setAttribute("fill","#ffb454");tx.setAttribute("font-size","11");
+    tx.textContent=(i+1); document.getElementById("boardoverlay").appendChild(tx);
+  }
+}
+function playMoveCell(){
+  const [r,c]=pathMoves[0];
+  const [x,y]=boardPos(r,c);
+  const ci=document.createElementNS("http://www.w3.org/2000/svg","circle");
+  ci.setAttribute("cx",x);ci.setAttribute("cy",y);ci.setAttribute("r",13);
+  ci.setAttribute("fill","#ff6b6b");ci.setAttribute("stroke","#0f1420");
+  ci.setAttribute("stroke-width","2");
+  document.getElementById("boardoverlay").appendChild(ci);
+}
+
+// ------------------------------------------------------------------ 画树
+const NS="http://www.w3.org/2000/svg";
+function el(tag,attrs,parent){
+  const e=document.createElementNS(NS,tag);
+  for(const k in attrs) e.setAttribute(k,attrs[k]);
+  if(parent)parent.appendChild(e);
+  return e;
+}
+let treeNodes={};
+function drawTree(){
+  const svg=document.getElementById("treesvg"); svg.innerHTML="";
+  const rootX=190, rootY=34, dx=62, dy=62;
+  treeNodes={};
+  // root
+  const root=el("circle",{cx:rootX,cy:rootY,r:16,fill:"#26314a",stroke:"#4ea8ff","stroke-width":2},svg);
+  el("text",{x:rootX,y:rootY+4,"text-anchor":"middle","font-size":10,fill:"#e6ecf7"},svg).textContent="root";
+  treeNodes.root={x:rootX,y:rootY,node:root};
+  // level 1: children of root (show 3 + ellipsis)
+  const shown=rootKids.slice(0,3);
+  shown.forEach((k,i)=>{
+    const x=rootX+(i-1)*dx, y=rootY+dy;
+    el("line",{x1:rootX,y1:rootY+16,x2:x,y2:y-16,stroke:"#2c3652","stroke-width":1.5},svg);
+    const c=el("circle",{cx:x,cy:y,r:15,fill:"#26314a",stroke:"#3a4a6a","stroke-width":2,id:`n1-${i}`},svg);
+    el("text",{x:x,y:y+4,"text-anchor":"middle","font-size":9,fill:"#e6ecf7"},svg).textContent=`${k.m[0]},${k.m[1]}`;
+    el("text",{x:x,y:y+27,"text-anchor":"middle","font-size":8,fill:"#8d9bb5",id:`l1-${i}`},svg)
+      .textContent=`N=${k.N} Q=${k.Q.toFixed(2)}`;
+    treeNodes["n1-"+i]={x:x,y:y,node:c};
+  });
+  // level 2 from n1-0
+  const x0=rootX-dx, y0=rootY+dy;
+  for(let j=0;j<2;j++){
+    const x=x0+(j-0.5)*dx*0.9, y=y0+dy;
+    el("line",{x1:x0,y1:y0+15,x2:x,y2:y-15,stroke:"#2c3652","stroke-width":1.5},svg);
+    el("circle",{cx:x,cy:y,r:14,fill:"#26314a",stroke:"#3a4a6a","stroke-width":2,id:`n2-${j}`},svg);
+    el("text",{x:x,y:y+4,"text-anchor":"middle","font-size":9,fill:"#e6ecf7"},svg).textContent="·";
+    treeNodes["n2-"+j]={x:x,y:y};
+  }
+  // level 3 leaf (from n2-0)
+  const lx=treeNodes["n2-0"].x, ly=treeNodes["n2-0"].y+dy;
+  el("line",{x1:treeNodes["n2-0"].x,y1:treeNodes["n2-0"].y+14,x2:lx,y2:ly-14,
+             stroke:"#2c3652","stroke-width":1.5},svg);
+  el("circle",{cx:lx,cy:ly,r:14,fill:"#26314a",stroke:"#3a4a6a","stroke-width":2,id:"leaf"},svg);
+  el("text",{x:lx,y:ly+4,"text-anchor":"middle","font-size":9,fill:"#e6ecf7"},svg).textContent="leaf";
+  treeNodes.leaf={x:lx,y:ly};
+  // highlight container
+  el("g",{id:"hl"},svg);
+}
+function highlight(ids,color){
+  const svg=document.getElementById("treesvg");
+  document.querySelectorAll("[data-hl]").forEach(e=>e.remove());
+  ids.forEach(id=>{
+    const t=treeNodes[id]; if(!t) return;
+    const c=el("circle",{cx:t.x,cy:t.y,r:19,fill:"none",stroke:color,
+                         "stroke-width":2.5,"data-hl":"1"},svg);
+  });
+}
+function drawExpand(){
+  const svg=document.getElementById("treesvg");
+  const l=treeNodes.leaf;
+  for(let j=0;j<3;j++){
+    const x=l.x+(j-1)*30, y=l.y+52;
+    el("line",{x1:l.x,y1:l.y+14,x2:x,y2:y-11,stroke:"#ffb454","stroke-width":1.5,"data-hl":"1"},svg);
+    el("circle",{cx:x,cy:y,r:11,fill:"#2b2318",stroke:"#ffb454","stroke-width":2,"data-hl":"1"},svg);
+    el("text",{x:x,y:y+3.5,"text-anchor":"middle","font-size":8,fill:"#ffb454","data-hl":"1"},svg)
+      .textContent=(0.31-j*0.11).toFixed(2);
+  }
+}
+
+// ------------------------------------------------------------------ PPO 图
+function drawPPO(state){
+  const svg=document.getElementById("pposvg"); svg.innerHTML="";
+  const W=380,H=300, pad=34;
+  const labels=["a1","a2","a3","a4","a5","a6"];
+  const mcts=[0.34,0.24,0.19,0.12,0.07,0.04];
+  const before=[0.30,0.22,0.18,0.14,0.09,0.07];
+  const after =[0.33,0.23,0.19,0.12,0.08,0.05];
+  const bw=(W-pad*2)/labels.length;
+  const yBase=H-52;
+  el("text",{x:pad,y:18,"font-size":10,fill:"#8d9bb5"},svg)
+    .textContent= state==="gae"
+      ? "GAE 优势（视角交替，bootstrap 变号）"
+      : (state==="clip" ? "PPO 裁剪目标：r = πθ/πold"
+                        : "交叉熵蒸馏：把 MCTS 访问分布灌回网络");
+  let maxV=0.36;
+  labels.forEach((lb,i)=>{
+    const x=pad+i*bw;
+    // mcts target (outline)
+    const h1=mcts[i]/maxV*(yBase-40);
+    el("rect",{x:x+4,y:yBase-h1,width:bw-14,height:h1,fill:"none",
+               stroke:"#ffb454","stroke-width":1.5,"stroke-dasharray":"3 2"},svg);
+    // policy bars
+    const cur = state==="distill"? after : before;
+    const h0=cur[i]/maxV*(yBase-40);
+    el("rect",{x:x+8,y:yBase-h0,width:bw-22,height:h0,fill:"#b98cff",
+               opacity:0.85},svg);
+    el("text",{x:x+bw/2-3,y:yBase+14,"text-anchor":"middle","font-size":9,
+               fill:"#8d9bb5"},svg).textContent=lb;
+  });
+  el("line",{x1:pad,y1:yBase,x2:W-pad,y2:yBase,stroke:"#2c3652"},svg);
+  if(state==="gae"){
+    const adv=[+1.0,+0.6,+0.1,-0.2,-0.7,-1.0];
+    labels.forEach((lb,i)=>{
+      const x=pad+i*bw, y=H-24;
+      const col=adv[i]>=0?"#5ddba0":"#ff6b6b";
+      el("text",{x:x+bw/2-3,y:y,"text-anchor":"middle","font-size":9,fill:col},svg)
+        .textContent=(adv[i]>=0?"+":"")+adv[i].toFixed(1);
+    });
+    el("text",{x:pad,y:H-8,"font-size":9,fill:"#8d9bb5"},svg).textContent="Â (GAE advantage)";
+  } else if(state==="clip"){
+    // ratio axis with clip band
+    const cx=pad+40, cy=120, w=W-pad*2-80;
+    el("line",{x1:cx,y1:cy,x2:cx+w,y2:cy,stroke:"#2c3652","stroke-width":2},svg);
+    const r0=0.8, r1=1.2;                     // clip band
+    const px=v=>cx+(v-0.5)/(1.7-0.5)*w;
+    el("rect",{x:px(r0),y:cy-16,width:px(r1)-px(r0),height:32,
+               fill:"#5ddba0",opacity:0.18},svg);
+    el("line",{x1:px(1.0),y1:cy-22,x2:px(1.0),y2:cy+22,stroke:"#e6ecf7","stroke-width":1.5},svg);
+    el("line",{x1:px(1.45),y1:cy-20,x2:px(1.45),y2:cy+20,stroke:"#ffb454","stroke-width":2.5},svg);
+    el("text",{x:px(1.0),y:cy-28,"text-anchor":"middle","font-size":9,fill:"#e6ecf7"},svg).textContent="r=1";
+    el("text",{x:px(1.45)+8,y:cy-24,"font-size":9,fill:"#ffb454"},svg).textContent="r=1.45 (被裁剪)";
+    el("text",{x:px(1.1),y:cy+38,"text-anchor":"middle","font-size":9,fill:"#5ddba0"},svg).textContent="1±ε 安全区";
+    el("text",{x:cx,y:cy+58,"font-size":9,fill:"#8d9bb5"},svg)
+      .textContent="超出安全区后目标被夹住 → 更新不会一步跨太大";
+  } else {
+    el("text",{x:pad,y:H-24,"font-size":9,fill:"#ffb454"},svg)
+      .textContent="虚线 = MCTS 归一化访问次数（改进后的策略）";
+    el("text",{x:pad,y:H-8,"font-size":9,fill:"#b98cff"},svg)
+      .textContent="紫柱 = 网络 πθ，训练后向虚线靠拢";
+  }
+}
+
+// ------------------------------------------------------------------ 表格
+function fillTable(step){
+  const tb=document.getElementById("numtable");
+  tb.innerHTML="<tr><th>节点</th><th>P(先验)</th><th>N(访问)</th><th>Q(均价值)</th><th>PUCT</th></tr>";
+  const rootN=rootKids.reduce((s,k)=>s+k.N,0);
+  rootKids.forEach((k,i)=>{
+    const U=cPuct*k.P*Math.sqrt(rootN)/(1+k.N);
+    const puct=k.Q+U;
+    const tr=document.createElement("tr");
+    const hot = (step>=1 && step<=2 && i===0);
+    tr.innerHTML=`<td>${k.m[0]},${k.m[1]}</td><td>${k.P.toFixed(2)}</td>`+
+      `<td>${k.N}</td><td>${k.Q.toFixed(2)}</td><td>${puct.toFixed(3)}</td>`;
+    if(hot) tr.style.background="rgba(78,168,255,.14)";
+    tb.appendChild(tr);
+  });
+  const extra=document.getElementById("extratext");
+  if(step===5){
+    extra.innerHTML=`网络评估叶子： <b style="color:#5ddba0">V = ${leafValue.toFixed(2)}</b>`+
+      ` &nbsp;|&nbsp; 策略头同时输出 121 维先验 P（已按合法走法屏蔽并归一化）`;
+  } else if(step===6){
+    extra.innerHTML=`回传：叶子 +${leafValue.toFixed(2)} → 父节点 −${leafValue.toFixed(2)}`+
+      ` → 祖父 +${leafValue.toFixed(2)} …（每层变号，因为视角交替）`;
+  } else if(step===7){
+    const tot=rootKids.reduce((s,k)=>s+k.N,0);
+    extra.innerHTML=`访问分布 = ` +
+      rootKids.slice(0,3).map(k=>`${k.m[0]},${k.m[1]}:${(k.N/tot*100).toFixed(0)}%`).join(" · ") +
+      ` … 比先验更集中 → 搜索确实改进了策略`;
+  } else { extra.innerHTML=""; }
+}
+
+// ------------------------------------------------------------------ 主流程
+let step=0, timer=null;
+function render(){
+  clearHeat();
+  document.getElementById("boardoverlay").innerHTML="";
+  drawTree();
+  const s=STEPS[step];
+  if(step===0){ drawPPO("idle"); }
+  else if(step===1){ highlight(["n1-0"],"#4ea8ff"); drawPPO("idle"); }
+  else if(step===2){ highlight(["n1-0","n2-0"],"#4ea8ff"); drawPPO("idle"); }
+  else if(step===3){ highlight(["n1-0","n2-0","leaf"],"#4ea8ff"); drawPPO("idle"); }
+  else if(step===4){ highlight(["leaf"],"#ffb454"); drawExpand(); drawPPO("idle"); }
+  else if(step===5){ highlight(["leaf"],"#5ddba0"); drawPPO("idle"); }
+  else if(step===6){ highlight(["leaf","n2-0","n1-0","root"],"#5ddba0"); drawPPO("idle"); }
+  else if(step===7){
+    const mx=Math.max(...rootKids.map(k=>k.N));
+    rootKids.forEach(k=>heatCell(k.m[0],k.m[1],k.N/mx,`${k.N}`));
+    drawPPO("idle");
+  }
+  else if(step===8){ playMoveCell(); drawPPO("idle"); }
+  else if(step===9){ drawPPO("gae"); }
+  else if(step===10){ drawPPO("clip"); }
+  else if(step===11){ drawPPO("distill"); }
+  if(step>=1 && step<=3) markPath();
+  fillTable(step);
+  document.getElementById("stepLabel").innerHTML=s.t;
+  document.getElementById("counter").textContent=`${step+1}/${STEPS.length}`;
+}
+function next(){ if(step<STEPS.length-1){step++;render();} else stop(); }
+function prev(){ if(step>0){step--;render();} }
+function reset(){ stop(); step=0; render(); }
+function stop(){ if(timer){clearInterval(timer);timer=null;}
+  document.getElementById("btnPlay").textContent="▶ 播放"; }
+function play(){
+  if(timer){stop();return;}
+  document.getElementById("btnPlay").textContent="⏸ 暂停";
+  const sp=+document.getElementById("speed").value;
+  timer=setInterval(next, 2600 - sp*200);
+}
+document.getElementById("btnPlay").onclick=play;
+document.getElementById("btnNext").onclick=()=>{stop();next();};
+document.getElementById("btnPrev").onclick=()=>{stop();prev();};
+document.getElementById("btnReset").onclick=reset;
+drawBoard(); render();
+</script>
+</body>
+</html>

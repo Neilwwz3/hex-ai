@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hex AB 搜索引擎 · 原理动画</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --panel:#ffffff; --ink:#1f2430; --muted:#6b7280;
+    --line:#e3e6ec; --red:#e05a5a; --blue:#4f7fe0; --amber:#e0a13a;
+    --green:#3aa981; --grey:#c9ced8; --cell:#eef1f6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 20px 34px}
+  h1{font-size:23px;margin:0 0 4px;letter-spacing:.3px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+        padding:14px 16px;box-shadow:0 1px 3px rgba(20,30,60,.04)}
+  .card h2{font-size:14px;margin:0 0 10px;color:var(--muted);
+           font-weight:600;letter-spacing:.5px;text-transform:uppercase}
+  svg{display:block;width:100%;height:auto}
+  .hex{stroke:#fff;stroke-width:2;cursor:default}
+  .lbl{font-size:10px;font-weight:700;fill:var(--muted);text-anchor:middle;
+       dominant-baseline:central;pointer-events:none}
+  .stone{fill:none;stroke-width:2.4}
+  .badge{font-size:11px;font-weight:700;text-anchor:middle;dominant-baseline:central}
+  .stepbox{background:#f3f6fc;border-left:3px solid var(--blue);
+           border-radius:0 8px 8px 0;padding:11px 13px;margin-bottom:12px}
+  .steptitle{font-weight:700;font-size:15px;margin-bottom:5px}
+  .stepdesc{font-size:13px;line-height:1.65;color:#3a4252}
+  .kv{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .chip{font-size:11px;background:#fff;border:1px solid var(--line);
+        border-radius:6px;padding:3px 8px;color:var(--muted)}
+  .chip b{color:var(--ink)}
+  .tree-node{stroke-width:2}
+  .tree-txt{font-size:11px;text-anchor:middle;dominant-baseline:central;font-weight:700}
+  .controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+            margin-top:16px;padding:13px 16px;background:var(--panel);
+            border:1px solid var(--line);border-radius:12px}
+  button{font:inherit;font-size:13px;padding:7px 14px;border-radius:8px;
+         border:1px solid var(--line);background:#fff;color:var(--ink);
+         cursor:pointer;transition:.15s}
+  button:hover{border-color:var(--blue);color:var(--blue)}
+  button.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+  button.primary:hover{opacity:.88;color:#fff}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .spacer{flex:1}
+  label{font-size:12px;color:var(--muted)}
+  input[type=range]{vertical-align:middle;width:110px}
+  .progress{height:5px;background:var(--line);border-radius:3px;
+            margin-top:12px;overflow:hidden}
+  .bar{height:100%;background:var(--blue);width:0;transition:width .2s}
+  .foot{margin-top:16px;font-size:12px;color:var(--muted);line-height:1.7}
+  code{background:#eef1f6;padding:1px 5px;border-radius:4px;font-size:12px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Hex 11×11 · Alpha-Beta 搜索引擎原理动画</h1>
+  <p class="sub">从「每步全展开 121 格、算双方却超时」到「位并行 0-1 BFS + two-distance 排序 + 迭代加深」——用 5×5 缩略盘演示三个关键机制。单文件、无外部依赖。</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>棋盘 · 位并行距离扩散</h2>
+      <svg id="board" viewBox="0 0 380 340"></svg>
+    </div>
+    <div class="card">
+      <h2>搜索树 · Alpha-Beta 剪枝</h2>
+      <svg id="tree" viewBox="0 0 380 230"></svg>
+      <div class="stepbox" id="stepbox">
+        <div class="steptitle" id="st">—</div>
+        <div class="stepdesc" id="sd">—</div>
+        <div class="kv" id="kv"></div>
+      </div>
+      <div class="card" style="padding:10px 12px;box-shadow:none;background:#fafbfc">
+        <h2 style="margin-bottom:6px">本步状态快照</h2>
+        <div id="snap" style="font-size:12px;line-height:1.75;color:#3a4252"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="btnPlay" class="primary">▶ 播放</button>
+    <button id="btnPrev">← 上一步</button>
+    <button id="btnNext">下一步 →</button>
+    <button id="btnReset">↺ 重置</button>
+    <span class="spacer"></span>
+    <label>速度 <input type="range" id="speed" min="1" max="5" value="3"></label>
+    <span id="cnt" style="font-size:12px;color:var(--muted);min-width:64px;text-align:right">1 / 14</span>
+  </div>
+  <div class="progress"><div class="bar" id="bar"></div></div>
+
+  <p class="foot">
+    <b>对应代码</b>（<code>Group114514/hex_ab.py</code>）：<code>dist()</code> 位并行 0-1 BFS →
+    <code>dist_array()</code> 起始/终边双距离 → <code>candidate_moves()</code> two-distance 排序 + 渐进收窄 →
+    <code>negamax()</code> alpha-beta → <code>search()</code> 迭代加深与软/硬双时限。
+    棋盘采用 padded 位棋盘（W = n+2），6 个邻居 = 固定位移 ±W、±1、±(W−1)，全部由大整数位运算整体推进。
+  </p>
+</div>
+
+<script>
+// ---------- 5x5 hex board geometry (pointy-top, rows offset right) ----------
+const N=5, R=25, HEXW=Math.sqrt(3)*R, HEXH=2*R, DY=1.5*R;
+const X0=48, Y0=42;
+function cx(r,c){return X0 + c*HEXW + r*HEXW/2;}
+function cy(r,c){return Y0 + r*DY;}
+function pts(r,c){
+  const x=cx(r,c), y=cy(r,c); let p=[];
+  for(let k=0;k<6;k++){const a=Math.PI/180*(60*k-30);p.push((x+R*Math.cos(a)).toFixed(1)+","+(y+R*Math.sin(a)).toFixed(1));}
+  return p.join(" ");
+}
+// neighbours consistent with padded bitboard shifts
+const NB=[[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0]];
+// pre-set stones: RED connects top->bottom, BLUE connects left->right
+const REDS=[[1,1],[2,2],[3,2]], BLUES=[[1,3],[3,0]];
+const key=(r,c)=>r+","+c;
+const redSet=new Set(REDS.map(p=>key(...p))), blueSet=new Set(BLUES.map(p=>key(...p)));
+
+function bfsLayer(seedR,blocked){
+  // 0-1 BFS matching the engine: own (RED) stones cost 0, empty cells
+  // cost 1, opponent (BLUE) stones are impassable.  Only the start edge
+  // is seeded -- own stones are NOT independent sources.
+  const dist={}, dq=[];
+  for(let c=0;c<N;c++){
+    const k=key(seedR,c);
+    if(blocked.has(k)||(k in dist))continue;
+    dist[k]=0; dq.push([seedR,c]);
+  }
+  while(dq.length){
+    const [r,c]=dq.shift();
+    const d=dist[key(r,c)];
+    for(const [dr,dc] of NB){
+      const rr=r+dr,cc=c+dc;
+      if(rr<0||rr>=N||cc<0||cc>=N)continue;
+      const k=key(rr,cc);
+      if(blocked.has(k))continue;
+      const w=redSet.has(k)?0:1;          // own stones are free
+      const nd=d+w;
+      if(!(k in dist)||nd<dist[k]){
+        dist[k]=nd;
+        if(w===0)dq.unshift([rr,cc]);     // 0-cost edge -> deque front
+        else dq.push([rr,cc]);            // 1-cost edge -> deque back
+      }
+    }
+  }
+  return dist;
+}
+const dStart=bfsLayer(0,blueSet);   // from top edge, blue blocks
+const dEnd=bfsLayer(4,blueSet);     // from bottom edge, blue blocks
+// two-distance
+const two={};
+for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+  const k=key(r,c);
+  if(redSet.has(k)||blueSet.has(k))continue;
+  two[k]=(dStart[k]??20)+(dEnd[k]??20);
+}
+const ranked=Object.entries(two).sort((a,b)=>a[1]-b[1]);
+const topKeys=ranked.slice(0,6).map(e=>e[0]);
+
+// ---------- drawing ----------
+const bsvg=document.getElementById('board');
+function drawBoard(st){
+  const showDist=st.dist||null, marks=new Set(st.marks||[]), hot=new Set(st.hot||[]);
+  let s=`<g>`;
+  // side labels
+  s+=`<text x="8" y="20" font-size="11" fill="#e05a5a" font-weight="700">RED 上边</text>`;
+  s+=`<text x="8" y="325" font-size="11" fill="#e05a5a" font-weight="700">RED 下边</text>`;
+  s+=`<text x="300" y="20" font-size="11" fill="#4f7fe0" font-weight="700">BLUE 左→右</text>`;
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    const k=key(r,c), x=cx(r,c), y=cy(r,c);
+    let fill="var(--cell)";
+    if(redSet.has(k))fill="#fbe3e3";
+    if(blueSet.has(k))fill="#e2ebfb";
+    if(showDist && k in showDist){fill=st.grad?`hsl(${210-Math.min(showDist[k],6)*24},72%,${88-Math.min(showDist[k],6)*4}%)`:"#dce9ff";}
+    if(marks.has(k))fill="#fff2d4";
+    if(hot.has(k))fill="#ffe0a8";
+    const stroke=hot.has(k)?"#e0a13a":"#fff";
+    s+=`<polygon class="hex" points="${pts(r,c)}" fill="${fill}" stroke="${stroke}" stroke-width="${hot.has(k)?3:2}"/>`;
+    if(redSet.has(k))s+=`<circle cx="${x}" cy="${y}" r="11" class="stone" stroke="var(--red)" fill="#e05a5a" fill-opacity=".18"/>`;
+    if(blueSet.has(k))s+=`<circle cx="${x}" cy="${y}" r="11" class="stone" stroke="var(--blue)" fill="#4f7fe0" fill-opacity=".18"/>`;
+    if(showDist && k in showDist){
+      s+=`<text class="badge" x="${x}" y="${y}" fill="#1f2430">${showDist[k]}</text>`;
+    } else if(!redSet.has(k)&&!blueSet.has(k)){
+      s+=`<text class="lbl" x="${x}" y="${y}">${r},${c}</text>`;
+    }
+  }
+  s+=`</g>`;
+  bsvg.innerHTML=s;
+}
+
+const tsvg=document.getElementById('tree');
+const TN=[
+  {x:190,y:28,id:"ROOT"},
+  {x:80,y:105,id:"A"},{x:190,y:105,id:"B"},{x:300,y:105,id:"C"},
+  {x:45,y:185,id:"A1"},{x:115,y:185,id:"A2"},
+  {x:160,y:185,id:"B1"},{x:225,y:185,id:"B2"},
+  {x:270,y:185,id:"C1"},{x:335,y:185,id:"C2"},
+];
+const EDGES=[["ROOT","A"],["ROOT","B"],["ROOT","C"],["A","A1"],["A","A2"],
+             ["B","B1"],["B","B2"],["C","C1"],["C","C2"]];
+function drawTree(st){
+  const vals=st.vals||{}, cut=new Set(st.cut||[]), active=new Set(st.active||[]);
+  let s="<g>";
+  for(const [a,b] of EDGES){
+    const p=TN.find(n=>n.id===a), q=TN.find(n=>n.id===b);
+    let col="#d7dce6", w=2;
+    if(cut.has(b)){col="#f0c9c9";}
+    if(active.has(a)&&active.has(b)){col="var(--blue)";w=3;}
+    s+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${col}" stroke-width="${w}" ${cut.has(b)?'stroke-dasharray="4 4"':''}/>`;
+  }
+  for(const n of TN){
+    let fill="#fff", stroke="#cfd5e0", txt="#6b7280", label="";
+    if(n.id in vals){fill="#eef4ff";stroke="var(--blue)";txt="#1f2430";label=vals[n.id];}
+    if(cut.has(n.id)){fill="#f7f7f8";stroke="#e0e0e0";txt="#b6bcc8";label="✂";}
+    if(active.has(n.id)){fill="#fff4d8";stroke="var(--amber)";txt="#1f2430";}
+    if(n.id==="ROOT"){fill="#e9f0ff";stroke="var(--blue)";txt="#1f2430";}
+    s+=`<circle class="tree-node" cx="${n.x}" cy="${n.y}" r="17" fill="${fill}" stroke="${stroke}"/>`;
+    s+=`<text class="tree-txt" x="${n.x}" y="${n.y}" fill="${txt}">${label||n.id}</text>`;
+  }
+  s+="</g>";
+  tsvg.innerHTML=s;
+}
+
+// ---------- steps ----------
+const STEPS=[
+ {t:"① 局面：为什么全展开会超时",d:"11×11 有 121 个空格。若每个节点都把 121 个着法全部展开，depth 2 就要 1.4 万个节点；Python 下 6 秒/手也只能做到 depth 1 —— 这正是你当年「同时算自己和对手却超时」的根因。",
+  kv:["分支因子 <b>121</b>","depth 2 ≈ <b>14 641</b> 节点","结果 <b>搜索退化成 1 层贪心</b>"],snap:"空棋盘 25 格示意；红子 3 颗、蓝子 2 颗。红连上下，蓝连左右。"},
+ {t:"② 位并行 0-1 BFS：起始边是唯一源",d:"把整个棋盘压成一个大整数。从 RED 起始边（上边）出发，每一步用 6 个固定位移整体扩散一次，是 C 级位运算而非 121 次 Python 循环。己方棋子 0 代价可穿越，空格 +1，对方子不可通行。",
+  kv:["布局 <b>W = n+2 padded</b>","邻居 <b>±W, ±1, ±(W−1)</b>","单次 BFS ≈ <b>12 次大整数移位</b>"],dist:"start",grad:true,snap:"浅蓝色数字 = 从上边到该格需跨越的空格数（d_start）。"},
+ {t:"③ 关键陷阱：己方棋子不是独立源",d:"若把「起始边 ∪ 所有己方子」都当作距离 0 的种子，一颗落在终边、但并未与起点连通的孤子会被误判为「已连通」，dist 直接返回 0 —— 评估虚高、胜负检测全错。早期版本正是这样造出了 6/6 的假胜率。",
+  kv:["错误写法 <b>(start|own)</b> → dist=0","正确 <b>仅 start 为源</b>","own 只作 <b>零代价边</b>"],dist:"start",grad:true,hot:["4,2"],snap:"高亮 (4,2)：它在下边但孤立，绝不能算作已连通。"},
+ {t:"④ 从终边反向再跑一次",d:"同一套位并行 BFS，把种子换成终边（下边），得到 d_end 数组。两次 BFS 加起来仍比一次逐格 Python BFS 便宜得多。",
+  kv:["<b>d_start[f]</b> 距上边","<b>d_end[f]</b> 距下边","成本 <b>2 × 12 次位运算</b>"],dist:"end",grad:true,snap:"数字换成从下边出发的距离。"},
+ {t:"⑤ two-distance：找出真正的战略要点",d:"对每格计算 d_start[f] + d_end[f]。和越小，说明该格越落在最短连接路径上。注意：这里必须是「同一方的两条边」；若误用「我方起始边 + 对手起始边」，两者都小的格子是两条边的交角（左上角），会把所有棋子吸到角落 —— 这是实战中被 joni 连成直线的真实 bug。",
+  kv:["<b>正确：d_start + d_end</b>","错误：我方起点 + 对手起点 → <b>左上角偏置</b>","开局首手 <b>(5,5) 中心</b> ✓"],snap:"按 two-distance 升序排列候选格，取前 6 个进入搜索。"},
+ {t:"⑥ 候选高亮与渐进收窄",d:"只搜索 two-distance 最小的 K 个格子，且 K 随深度递减（根 24 → 深层 12）。分支因子从 121 降到约 16，深度立刻从 1 提到 5–6。",
+  kv:["分支 <b>121 → 16~24</b>","深度 <b>1 → 5 / 6</b>","同深度节点 <b>66 571 → 11 701</b>"],hot:topKeys,snap:"橙黄格 = 进入搜索的候选；其余空格本层不展开。"},
+ {t:"⑦ 叶子评估必须不饱和",d:"原先用 tanh((d_opp−d_me)/4)×100，差值稍大就饱和到 ±100，大量叶子同分，alpha-beta 无法区分好坏、剪枝失效。改成线性 (d_opp−d_me)×25，叶子分数保持分散。",
+  kv:["<b>tanh 饱和</b> → 剪不动","<b>线性 ×25</b> → 分数分散","必胜 ±1 000 000 / 封锁 ±900 000"],snap:"评分为当前走子方视角（negamax）。"},
+ {t:"⑧ Alpha-Beta：根节点展开第一个候选",d:"negamax 统一用「当前走子方视角」评分，子节点取负号即可同时核算自己与对手。先搜候选 A，回溯得到分数 +50，更新 alpha = +50。",
+  kv:["<b>α = +50</b>（我方至少能保证）","β = +∞","A 的子节点已全部评估"],vals:{ROOT:"",A:"+50",A1:"−50",A2:"−25",B:"",C:""},active:["ROOT","A","A1","A2"],snap:"搜索树：ROOT → A（已回溯 +50）。"},
+ {t:"⑨ 第二个候选：β 剪枝发生",d:"搜候选 B 的第一个子节点就得到 −75，即 B 至多值 +75……若该值已使 α ≥ β（或已知不优于 A），B 的其余分支直接砍掉，不再展开。这就是「算双方」却不吃掉时间的诀窍。",
+  kv:["<b>α ≥ β → 剪枝</b>","B2 被跳过","killer 着法记录进排序表"],vals:{ROOT:"+50",A:"+50",A1:"−50",A2:"−25",B:"≤+75",B1:"−75",C:""},active:["ROOT","B","B1"],cut:["B2"],snap:"虚线红边 = 被剪掉的分支 B2。"},
+ {t:"⑩ 根候选 C：整枝砍掉",d:"有了 A 的 +50 作为下界，C 的第一个子节点一旦显示明显更差，整根 C 子树都会被剪掉。着法排序越准，剪枝越早 —— two-distance 的价值在这里兑现。",
+  kv:["<b>PV 着法优先</b>","killer / 历史启发","有效分支进一步下降"],vals:{ROOT:"+50",A:"+50",A1:"−50",A2:"−25",B:"+75",B1:"−75",C:"≤+10",C1:"−90"},active:["ROOT","C","C1"],cut:["B2","C2","C"],snap:"ROOT 最终选 A（或 B，取决于完整回溯）。"},
+ {t:"⑪ 迭代加深：每一层都是完整可用的答案",d:"从 depth 1 开始逐层加深，每完成一层就保存最佳着法。软时限到就不再开新层，硬时限到立即抛出 _Timeout 并沿用上一层结果 —— 从不超时。",
+  kv:["<b>软 0.75 × 预算</b> 停止开新层","<b>硬 0.93 × 预算</b> 强制中断","时钟每 <b>256 节点</b> 检查一次"],vals:{ROOT:"+50",A:"+50",B:"+75",C:"≤+10"},cut:["B2","C2","C"],snap:"d=1..5 逐层完成；第 6 层若撞硬时限则沿用 d=5 的着法。"},
+ {t:"⑫ 换边规则（pie rule）的协议坑",d:"课程引擎把 CHANGE;SWAP 广播给【双方】。主动换边时本地已翻转颜色，收到自己的广播若再翻一次就翻回去了，棋盘状态错乱 —— 第二局必输。修法：加 _pending_swap 标志消费回声。棋盘棋子颜色本身不变，只交换 socket↔颜色映射。",
+  kv:["<b>广播给双方</b>","本地翻转 <b>只做一次</b>","棋盘 <b>无需改色</b>"],snap:"修复后 BLUE 局也能正常同步。"},
+ {t:"⑬ 修复效果（实测）",d:"三个独立 bug 叠加修正后：本地 dijkstra 8/8（此前错误 eval 下的 6/6 是假象，真实修正前仅 3/6 靠先后手）；Docker 内 joni 从 0/2 → 2/2 红蓝双胜，且开局首手从错误的 (1,1) 变为正确的 (5,5)。",
+  kv:["dijkstra <b>8 / 8</b>","joni <b>2 / 2</b>","开局 <b>(5,5)</b>","深度 <b>5–6</b>"],snap:"所有结论均来自实际对局日志，未使用推测。"},
+ {t:"⑭ 工程要点小结",d:"① 位棋盘把规则与评估压成位运算；② 0-1 BFS 的源只能是起始边；③ two-distance 用同一方的两条边；④ 线性评估 + 好排序才剪得动；⑤ 迭代加深 + 双时限保证不超时；⑥ 协议广播要幂等。",
+  kv:["无神经网络依赖","纯 Python / 标准库","单文件 agent，启动即用"],snap:"点击「重置」可重新播放；也可用上一步/下一步逐帧对照。"},
+];
+
+let idx=0, playing=false, timer=null;
+function render(){
+  const st=Object.assign({}, STEPS[idx]);
+  st.dist = (st.dist==='start') ? dStart : (st.dist==='end') ? dEnd : null;
+  drawBoard(st); drawTree(st);
+  document.getElementById('st').textContent=st.t;
+  document.getElementById('sd').textContent=st.d;
+  document.getElementById('kv').innerHTML=(st.kv||[]).map(x=>`<span class="chip">${x}</span>`).join('');
+  document.getElementById('snap').textContent=st.snap||'';
+  document.getElementById('cnt').textContent=`${idx+1} / ${STEPS.length}`;
+  document.getElementById('bar').style.width=((idx+1)/STEPS.length*100)+'%';
+  document.getElementById('btnPrev').disabled=(idx===0);
+  document.getElementById('btnNext').disabled=(idx===STEPS.length-1);
+}
+function go(n){idx=Math.max(0,Math.min(STEPS.length-1,n));render();}
+function stop(){playing=false;clearInterval(timer);document.getElementById('btnPlay').textContent='▶ 播放';}
+function play(){
+  if(playing){stop();return;}
+  if(idx===STEPS.length-1)idx=0;
+  playing=true;document.getElementById('btnPlay').textContent='❚❚ 暂停';
+  const sp=+document.getElementById('speed').value;
+  timer=setInterval(()=>{
+    if(idx>=STEPS.length-1){stop();return;}
+    go(idx+1);
+  }, [0,1900,1400,1000,700,420][sp]);
+}
+document.getElementById('btnPlay').onclick=play;
+document.getElementById('btnPrev').onclick=()=>{stop();go(idx-1);};
+document.getElementById('btnNext').onclick=()=>{stop();go(idx+1);};
+document.getElementById('btnReset').onclick=()=>{stop();go(0);};
+document.getElementById('speed').oninput=()=>{if(playing){stop();play();}};
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'){stop();go(idx+1);}
+  if(e.key==='ArrowLeft'){stop();go(idx-1);}
+  if(e.key===' '){e.preventDefault();play();}
+});
+render();
+</script>
+
+<!-- ===== 实战踩坑复盘：纯静态面板，不触碰上面的动画 JS ===== -->
+<div class="wrap" style="padding-top:0">
+  <div class="card" style="margin-top:18px">
+    <h2>实战踩坑复盘 · 五个让强对手翻车的工程细节</h2>
+    <p class="sub" style="margin-bottom:14px">
+      上面演示的是「理想算法」。下面这些是真实 Docker 对局里，靠课程引擎写出的 CSV 日志逐帧比对查出来的问题——
+      算法写对了，状态没对齐、时钟算错了照样输。坑 4 是最后攻克的、也最隐蔽的一个：
+      它让「加深搜索」看起来完全无效。</p>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:12px">
+
+      <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff">
+        <div style="font-weight:700;font-size:14px;color:var(--red);margin-bottom:7px">
+          坑 1 · 0-1 BFS 的源里不能混进空格</div>
+        <div style="font-size:12.5px;line-height:1.75;color:#3a4252">
+          错误写法 <code>frontier = start_edge &amp; passable</code>：起始边上<b>所有空格</b>都成了 0 代价源。
+          于是「吸收己方链」的零代价不动点会隔着空格跳过去，把一整团<b>并不相连</b>的子吞进来，
+          报出 <code>dist = 0</code>（已经赢了）。<br>
+          后果：引擎从第 9 手起每一手都以为稳赢，连续十几手 <code>score=+1000000 depth=0</code>，
+          彻底放弃防守，被对手反连。<br>
+          正确写法 <code>frontier = start_edge &amp; own</code>：只有真正落在起始边上的己方子是 0 代价源，
+          起始边空格代价 1。<br>
+          <b>实测对照</b>（缺顶边的竖链）：权威 <code>is_win(RED)=False</code>，
+          旧引擎 <code>dist=0</code>，新引擎 <code>dist=1</code>。
+        </div>
+      </div>
+
+      <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff">
+        <div style="font-weight:700;font-size:14px;color:var(--amber);margin-bottom:7px">
+          坑 2 · CHANGE;SWAP 会广播给双方</div>
+        <div style="font-size:12.5px;line-height:1.75;color:#3a4252">
+          <code>Game._send_message()</code> 对非 START 消息是向 RED 与 BLUE <b>各发一份</b>。
+          对手在第 2 手合法换边后，我们变成 BLUE 且棋盘上只有 1 颗子，
+          旧代码那句「我是 BLUE 且只有 1 子 ⇒ 可以 swap」又发了一次 <code>SWAP</code>。<br>
+          课程只允许 <code>turn == 2</code> 换边，第二个 SWAP 直接判
+          <code>Illegal move</code>——日志里 3 手就结束。<br>
+          修法：一次性开关 <code>_can_swap</code>，任何人（含自己）用过 SWAP 就永久关闭；
+          自己主动 swap 的回声只消费、不二次翻色。
+        </div>
+      </div>
+
+      <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff">
+        <div style="font-weight:700;font-size:14px;color:var(--blue);margin-bottom:7px">
+          坑 3 · 别在本地 replay，也别信 recv 边界</div>
+        <div style="font-size:12.5px;line-height:1.75;color:#3a4252">
+          本地 <code>board.play()</code> 会残留 <code>winner</code>、翻转 <code>player</code>，
+          一旦某一帧解析不完整就和权威棋盘永久错位，表现为「疯狂在同一行铺子」。<br>
+          TCP 是字节流：<code>recv(4096)</code> 可能拿到半条消息，也可能一次拿到好几条。<br>
+          修法：每帧只从 <code>CHANGE;&lt;x,y&gt;;&lt;board&gt;;&lt;next_player&gt;</code> 里的
+          <b>权威棋盘字符串</b>重建 bitboard，绝不本地落子；接收端按 <code>\n</code> 只解析完整行，
+          半截内容留在缓冲区等下一包。搜索时走子方由 <code>self.colour</code> 直接推出，
+          不读本地 <code>state.player</code>。
+        </div>
+      </div>
+
+      <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff">
+        <div style="font-weight:700;font-size:14px;color:var(--purple,#7c5cff);margin-bottom:7px">
+          坑 4 · 300 秒是「每方各自的」思考时钟，不是对局墙钟</div>
+        <div style="font-size:12.5px;line-height:1.75;color:#3a4252">
+          课程 <code>Game._flip_turn()</code> 按 <b>每方累计</b> 计时：
+          <code>players[p]['time'] += move_time</code>，而 <code>move_time</code> 是该次
+          <code>recv()</code> 的等待时长；<code>_get_move()</code> 再用
+          <code>MAXIMUM_TIME − own_time</code> 设置 <code>settimeout()</code>。
+          对手的 15s/步<b>根本不占我们的 300s</b>。<br>
+          旧 <code>_time_budget()</code> 却用了
+          <code>time.time() − self.start_time</code>（对局开始的墙钟，把对手思考也算进来）。
+          约第 11 步这个墙钟就超过 255s 安全线，此后<b>永久降到 0.25s 一步</b>——
+          决胜的残局只搜 depth 1–2。CSV 里 OurAgent 从 16.7s 一路跌到 0.11s，
+          24 步只用了 99.9s / 300s，而对手用了 271s。<br>
+          <b>为什么"加深搜索无效"：</b>调大 <code>--time-limit</code> 只抬高开局，
+          残局仍被 0.25s 卡死，所以 v8(10s) 与 v9(18s) 战绩完全一样。<br>
+          修法：新增 <code>my_time_used</code>，只累加<b>自己</b> search 的耗时，
+          按 <code>per_move = 300×0.85/24 ≈ 10.6s</code> 全程恒定满强度；
+          仅当自身剩余不足 3 步预算时才 taper。修复后每步稳定 ~9.9s，
+          原先必输的那局变成 <code>RED dist=0 connected=True</code>、
+          <code>BLUE dist=255</code>（对手被完全封死）。
+        </div>
+      </div>
+
+      <div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff">
+        <div style="font-weight:700;font-size:14px;color:var(--red);margin-bottom:7px">
+          坑 5 · progressive widening 把「必应手」剪掉了</div>
+        <div style="font-size:12.5px;line-height:1.75;color:#3a4252">
+          为了控宽度，深层节点只搜 <code>topk_deep=12</code> 个按
+          <code>d_start+d_end</code> 排序的候选。但当对手<b>一手就能连成</b>时，
+          唯一的解是占住那个制胜格；它可能排在 12 名之外（边角格中心权重吃亏），
+          于是<b>根本不在候选里</b>。<br>
+          日志实证：v10 第 43 手引擎报 <code>score=-7997</code>（= <code>-(STRONG-ply)</code>），
+          即「12 个候选全输」，其实只是没搜到该堵的那一格；到第 45 手对手已有
+          <code>(1,10)</code>、<code>(2,10)</code> 两个独立制胜格，双杀无解。<br>
+          纯最短路径评估 <code>(d_opp-d_me)×25</code> 还会把「对手还差 1 手」
+          算成温和的 <code>-100</code>，而不是必败。<br>
+          <b>修法（Hex 版 check extension）：</b>用位并行 flood fill 精确求出
+          <code>win_cells</code>——己方有制胜格即 PROVEN WIN；对手有 ≥2 个即
+          PROVEN LOSS（一子只能堵一个）；恰好 1 个则<b>强制只搜这一手</b>并延长 1 层，
+          绝不在此静态截断。同样的时间预算里，必败局面从第 6 层才看见变成
+          第 2 层就看见，等于白赚约 4 层战术视野。
+        </div>
+      </div>
+
+    </div>
+
+    <div style="margin-top:14px;padding:11px 13px;background:#f3f6fc;border-left:3px solid var(--green);
+                border-radius:0 8px 8px 0;font-size:12.5px;line-height:1.75;color:#3a4252">
+      <b>验证方法比调参更重要：</b>用 <code>HexState.is_win()</code>（位并行 flood fill，已与课程
+      <code>src/Board.py</code> 交叉验证）作为权威，对 400 个随机双方局面断言
+      <code>dist==0 &lt;=&gt; is_win</code>；再对协议写 4 个离线回归
+      （对手换边 / 自己换边 / 权威重建 / TCP 半包）；最后给时钟写
+      <code>test_time_budget.py</code>：模拟 24 手断言每步预算恒定、自身累计不超 300s，
+      并复现旧公式第 11 手崩到 0.25s。<b>先让不变量成立，再去谈胜率</b>——
+      三套离线回归全绿后才动 Docker，一次就定位到坑 4。
+    </div>
+  </div>
+</div>
+</body>
+</html>
